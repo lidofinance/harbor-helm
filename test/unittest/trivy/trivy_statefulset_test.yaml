@@ -1,6 +1,45 @@
 suite: TrivyStatefulSet
 
 tests:
+  - it: Prefer the Trivy digest over the tag for a custom repository
+    set:
+      trivy:
+        image:
+          repository: registry.example.org/scanner
+          tag: ignored
+          digest: sha256:953e84bc8aa5f4b60eaccde48d258b7e726a604b65a4d9bda75ee4766cef6be3
+    template: templates/trivy/trivy-sts.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.org/scanner@sha256:953e84bc8aa5f4b60eaccde48d258b7e726a604b65a4d9bda75ee4766cef6be3
+
+  - it: Use the Trivy tag when the digest is unset
+    set:
+      trivy:
+        image:
+          tag: custom
+    template: templates/trivy/trivy-sts.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: goharbor/trivy-adapter-photon:custom
+
+  - it: Merge a custom Trivy group with the other pod security defaults
+    set:
+      trivy:
+        podSecurityContext:
+          runAsGroup: 10001
+    template: templates/trivy/trivy-sts.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 10000
+            runAsGroup: 10001
+            fsGroup: 10000
+            fsGroupChangePolicy: OnRootMismatch
+
   - it: PersistenceDisabled
     set:
       persistence:

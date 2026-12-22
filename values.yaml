@@ -500,7 +500,7 @@ containerSecurityContext:
 # If service exposed via "ingress", the Nginx will not be used
 nginx:
   image:
-    repository: docker.io/goharbor/nginx-photon
+    repository: goharbor/nginx-photon
     tag: v2.15.5
   # set the service account to be used, default if left empty
   serviceAccountName: ""
@@ -532,6 +532,11 @@ nginx:
   podLabels: {}
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   ## Liveness probe values
   livenessProbe:
     initialDelaySeconds: 300
@@ -549,7 +554,7 @@ nginx:
 
 portal:
   image:
-    repository: docker.io/goharbor/harbor-portal
+    repository: goharbor/harbor-portal
     tag: v2.15.5
   # set the service account to be used, default if left empty
   serviceAccountName: ""
@@ -583,6 +588,11 @@ portal:
   serviceAnnotations: {}
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   ## Liveness probe values
   livenessProbe:
     initialDelaySeconds: 300
@@ -607,7 +617,7 @@ portal:
 
 core:
   image:
-    repository: docker.io/goharbor/harbor-core
+    repository: goharbor/harbor-core
     tag: v2.15.5
   # set the service account to be used, default if left empty
   serviceAccountName: ""
@@ -663,6 +673,11 @@ core:
   serviceAnnotations: {}
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   # containers to be run before the controller's container starts.
   initContainers: []
   # Example:
@@ -718,7 +733,7 @@ core:
 
 jobservice:
   image:
-    repository: docker.io/goharbor/harbor-jobservice
+    repository: goharbor/harbor-jobservice
     tag: v2.15.5
   replicas: 1
   podDisruptionBudget:
@@ -765,6 +780,11 @@ jobservice:
   podLabels: {}
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   # containers to be run before the controller's container starts.
   initContainers: []
   # Example:
@@ -803,7 +823,7 @@ jobservice:
 registry:
   registry:
     image:
-      repository: docker.io/goharbor/registry-photon
+      repository: goharbor/registry-photon
       tag: v2.15.5
     # resources:
     #  requests:
@@ -826,7 +846,7 @@ registry:
       successThreshold: 1
   controller:
     image:
-      repository: docker.io/goharbor/harbor-registryctl
+      repository: goharbor/harbor-registryctl
       tag: v2.15.5
     # resources:
     #  requests:
@@ -872,6 +892,11 @@ registry:
   podLabels: {}
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   # containers to be run before the controller's container starts.
   initContainers: []
   # Example:
@@ -924,9 +949,11 @@ trivy:
   enabled: true
   image:
     # repository the repository for Trivy adapter image
-    repository: docker.io/goharbor/trivy-adapter-photon
+    repository: goharbor/trivy-adapter-photon
     # tag the tag for Trivy adapter image
     tag: v2.15.5
+    # A non-empty digest takes precedence over the tag.
+    digest: ""
   # set the service account to be used, default if left empty
   serviceAccountName: ""
   # mount the service account token
@@ -975,6 +1002,11 @@ trivy:
   podLabels: {}
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   # containers to be run before the controller's container starts.
   initContainers: []
   # Example:
@@ -1048,7 +1080,7 @@ database:
   type: internal
   internal:
     image:
-      repository: docker.io/goharbor/harbor-db
+      repository: goharbor/harbor-db
       tag: v2.15.5
     # set the service account to be used, default if left empty
     serviceAccountName: ""
@@ -1078,6 +1110,11 @@ database:
     affinity: {}
     ## The priority class to run the pod as
     priorityClassName:
+    podSecurityContext:
+      runAsUser: 999
+      runAsGroup: 999
+      fsGroup: 999
+      fsGroupChangePolicy: OnRootMismatch
     # containers to be run before the controller's container starts.
     extrInitContainers: []
     # Example:
@@ -1136,7 +1173,7 @@ redis:
   type: internal
   internal:
     image:
-      repository: docker.io/goharbor/valkey-photon
+      repository: goharbor/valkey-photon
       tag: v2.15.5
     # set the service account to be used, default if left empty
     serviceAccountName: ""
@@ -1166,6 +1203,11 @@ redis:
     affinity: {}
     ## The priority class to run the pod as
     priorityClassName:
+    podSecurityContext:
+      runAsUser: 999
+      runAsGroup: 999
+      fsGroup: 999
+      fsGroupChangePolicy: OnRootMismatch
     # containers to be run before the controller's container starts.
     initContainers: []
     # Example:
@@ -1220,7 +1262,7 @@ redis:
 
 exporter:
   image:
-    repository: docker.io/goharbor/harbor-exporter
+    repository: goharbor/harbor-exporter
     tag: v2.15.5
   serviceAccountName: ""
   # mount the service account token
@@ -1260,6 +1302,11 @@ exporter:
   topologySpreadConstraints: []
   ## The priority class to run the pod as
   priorityClassName:
+  podSecurityContext:
+    runAsUser: 10000
+    runAsGroup: 10000
+    fsGroup: 10000
+    fsGroupChangePolicy: OnRootMismatch
   # - maxSkew: 1
   #   topologyKey: topology.kubernetes.io/zone
   #   nodeTaintsPolicy: Honor
