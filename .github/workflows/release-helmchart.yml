@@ -75,10 +75,17 @@ jobs:
               cat pull.log
               break
             fi
-            cat pull.log
-            if [[ "$delay" == stop ]]; then exit 1; fi
+            if [[ "$delay" == stop ]]; then
+              cat pull.log >&2
+              exit 1
+            fi
             # Never replace an existing tag on a transient pull error or a missing blob.
-            if [[ "$pushed" == false ]] && grep -Fq "$OCI_REPOSITORY/$CHART_NAME:$CHART_VERSION: not found" pull.log; then
+            if ! grep -Fq "$OCI_REPOSITORY/$CHART_NAME:$CHART_VERSION: not found" pull.log; then
+              cat pull.log >&2
+            elif [[ "$pushed" == true ]]; then
+              echo "Waiting for $CHART_NAME $CHART_VERSION to become available in GHCR."
+            else
+              echo "Publishing $CHART_NAME $CHART_VERSION to GHCR."
               if helm push "$RUNNER_TEMP/build/$file" "$repo"; then
                 pushed=true
               fi
@@ -112,14 +119,16 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/github"
           chart="$CHART_NAME-$CHART_VERSION.tgz"
-          if gh release view "$CHART_VERSION" --json isDraft,assets > release.json; then
+          if gh release view "$CHART_VERSION" --json isDraft,assets > release.json 2>release.err; then
+            cat release.err >&2
             draft="$(jq -r .isDraft release.json)"
             for file in "$chart" SHA256SUMS; do
               if ! jq -e --arg file "$file" 'any(.assets[]; .name == $file)' release.json > /dev/null; then
                 gh release upload "$CHART_VERSION" "dist/$file"
               fi
             done
-          else
+          elif [[ "$(<release.err)" == "release not found" ]]; then
+            echo "Creating GitHub release $CHART_VERSION."
             app_version="$(awk '/^appVersion:/ {print $2}' Chart.yaml)"
             cat > notes.md <<EOF
           Harbor $app_version with Trivy digest pinning, configurable pod security contexts and goharbor/* image names.
@@ -133,6 +142,9 @@ jobs:
             gh release create "$CHART_VERSION" --verify-tag --title "Release $CHART_VERSION" \
               --notes-file notes.md "dist/$chart" dist/SHA256SUMS
             draft=false
+          else
+            cat release.err >&2
+            exit 1
           fi
 
           for file in "$chart" SHA256SUMS; do
