@@ -5,24 +5,27 @@ on:
     tags:
       - "[0-9]+.[0-9]+.[0-9]+-*"
 
+concurrency: release-${{ github.ref }}
+
 permissions:
   contents: write
   packages: write
 
 env:
   CHART_NAME: harbor
+  CHART_VERSION: ${{ github.ref_name }}
   OCI_REPOSITORY: ghcr.io/${{ github.repository_owner }}/helm-charts
 
 jobs:
   package-and-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Install helm
         run: |
@@ -30,7 +33,7 @@ jobs:
 
           HELM_VERSION="3.18.6-1"
 
-          curl -fsSL https://packages.buildkite.com/helm-linux/helm-debian/gpgkey | \
+          curl -fsSL --retry 3 https://packages.buildkite.com/helm-linux/helm-debian/gpgkey | \
             gpg --dearmor | \
             sudo tee /usr/share/keyrings/helm.gpg > /dev/null
 
@@ -42,130 +45,96 @@ jobs:
 
           helm version
 
-      - name: Extract version from tag
+      - name: Validate and package the tagged chart
         run: |
           set -euo pipefail
-
-          CHART_VERSION="${GITHUB_REF#refs/tags/}"
-
-          echo "CHART_VERSION=${CHART_VERSION}" >> "$GITHUB_ENV"
-
-      - name: Verify chart metadata
-        run: |
-          set -euo pipefail
-
-          chart_name_from_file="$(awk '/^name:/ {print $2}' Chart.yaml)"
-          chart_version_from_file="$(awk '/^version:/ {print $2}' Chart.yaml)"
-
-          if [ "$chart_name_from_file" != "$CHART_NAME" ]; then
-            echo "Chart name mismatch: Chart.yaml name is $chart_name_from_file but expected $CHART_NAME"
-            exit 1
-          fi
-
-          if [ "$chart_version_from_file" != "$CHART_VERSION" ]; then
-            echo "Version mismatch: Chart.yaml version is $chart_version_from_file but tag is $CHART_VERSION"
-            exit 1
-          fi
-
-      - name: Run helm lint and package
-        run: |
-          set -euo pipefail
-
-          mkdir -p dist
-
+          test "$(awk '/^name:/ {print $2}' Chart.yaml)" = "$CHART_NAME"
+          test "$(awk '/^version:/ {print $2}' Chart.yaml)" = "$CHART_VERSION"
           helm dependency update .
-          helm lint .
-          helm package . --version "$CHART_VERSION" --destination dist
+          helm lint . --strict
+          mkdir -p "$RUNNER_TEMP/build"
+          helm package . --destination "$RUNNER_TEMP/build"
 
-      - name: Calculate SHA256 checksums
-        id: checksums
+      - name: Publish and verify the OCI chart
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-          sha256sum dist/*.tgz > dist/SHA256SUMS
-
-          {
-            echo "checksums<<EOF"
-            cat dist/SHA256SUMS
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Get commit messages
-        run: |
-          set -euo pipefail
-
-          previous_tag="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
-
-          if [ -n "$previous_tag" ]; then
-            commit_messages="$(git log "${previous_tag}..HEAD" --oneline)"
+          file="$CHART_NAME-$CHART_VERSION.tgz"
+          repo="oci://$OCI_REPOSITORY"
+          mkdir -p dist
+          pushed=false
+          for delay in 5 10 20 40 stop; do
+            if helm pull "$repo/$CHART_NAME" --version "$CHART_VERSION" --destination dist 2>pull.log; then
+              cat pull.log
+              break
+            fi
+            cat pull.log
+            if [[ "$delay" == stop ]]; then exit 1; fi
+            # Never replace an existing tag on a transient pull error or a missing blob.
+            if [[ "$pushed" == false ]] && grep -Fq "$OCI_REPOSITORY/$CHART_NAME:$CHART_VERSION: not found" pull.log; then
+              if helm push "$RUNNER_TEMP/build/$file" "$repo"; then
+                pushed=true
+              fi
+            fi
+            sleep "$delay"
+          done
+          if [[ "$pushed" == true ]]; then
+            cmp "$RUNNER_TEMP/build/$file" "dist/$file"
           else
-            commit_messages="$(git log --oneline -20)"
+            # A rerun can produce an archive with different timestamps. Keep the published bytes.
+            python3 - "$RUNNER_TEMP/build/$file" "dist/$file" <<'PY'
+          import sys
+          import tarfile
+
+          def contents(path):
+              with tarfile.open(path) as chart:
+                  if any(not entry.isfile() for entry in chart):
+                      sys.exit("Unexpected non-file entry in chart archive")
+                  return sorted((entry.name, chart.extractfile(entry).read()) for entry in chart)
+
+          if contents(sys.argv[1]) != contents(sys.argv[2]):
+              sys.exit("Published chart differs from the tagged source")
+          PY
+          fi
+          sha256sum "dist/$file" > dist/SHA256SUMS
+
+      - name: Publish and verify GitHub release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/github"
+          chart="$CHART_NAME-$CHART_VERSION.tgz"
+          if gh release view "$CHART_VERSION" --json isDraft,assets > release.json; then
+            draft="$(jq -r .isDraft release.json)"
+            for file in "$chart" SHA256SUMS; do
+              if ! jq -e --arg file "$file" 'any(.assets[]; .name == $file)' release.json > /dev/null; then
+                gh release upload "$CHART_VERSION" "dist/$file"
+              fi
+            done
+          else
+            app_version="$(awk '/^appVersion:/ {print $2}' Chart.yaml)"
+            cat > notes.md <<EOF
+          Harbor $app_version with Trivy digest pinning, configurable pod security contexts and goharbor/* image names.
+
+          OCI chart
+          \`oci://$OCI_REPOSITORY/$CHART_NAME\` version \`$CHART_VERSION\`
+
+          Chart SHA256
+          \`$(cut -d' ' -f1 dist/SHA256SUMS)\`
+          EOF
+            gh release create "$CHART_VERSION" --verify-tag --title "Release $CHART_VERSION" \
+              --notes-file notes.md "dist/$chart" dist/SHA256SUMS
+            draft=false
           fi
 
-          {
-            echo "commit_message<<EOF"
-            echo "$commit_messages"
-            echo "EOF"
-          } >> "$GITHUB_ENV"
-
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: Release ${{ github.ref_name }}
-          body: |
-            Patched Harbor Helm chart.
-
-            Based on goharbor/harbor-helm 1.19.5 for Harbor 2.15.5.
-
-            - Support digest pinning for Trivy.
-            - Configure pod security contexts for Harbor workloads.
-            - Use goharbor/* image names for cluster registry policies.
-
-            Commits:
-            ```
-            ${{ env.commit_message }}
-            ```
-
-            SHA256 checksums:
-            ```
-            ${{ steps.checksums.outputs.checksums }}
-            ```
-          draft: false
-          prerelease: false
-
-      - name: Upload Harbor chart package
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ./dist/harbor-${{ env.CHART_VERSION }}.tgz
-          asset_name: harbor-${{ env.CHART_VERSION }}.tgz
-          asset_content_type: application/gzip
-
-      - name: Upload SHA256 checksums
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ./dist/SHA256SUMS
-          asset_name: SHA256SUMS
-          asset_content_type: text/plain
-
-      - name: Login to GHCR
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | \
-            helm registry login ghcr.io \
-              --username "${{ github.actor }}" \
-              --password-stdin
-
-      - name: Push chart to GHCR OCI registry
-        run: |
-          helm push \
-            "./dist/${CHART_NAME}-${CHART_VERSION}.tgz" \
-            "oci://${OCI_REPOSITORY}"
+          for file in "$chart" SHA256SUMS; do
+            gh release download "$CHART_VERSION" --pattern "$file" --dir "$RUNNER_TEMP/github"
+            cmp "dist/$file" "$RUNNER_TEMP/github/$file"
+          done
+          if [[ "$draft" == true ]]; then
+            gh release edit "$CHART_VERSION" --draft=false
+          fi

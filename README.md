@@ -15,7 +15,7 @@ This [Helm](https://github.com/kubernetes/helm) chart installs [Harbor](https://
 
 ## Lido release
 
-Chart `1.19.5-digestfix.1` is based on [upstream 1.19.5](https://github.com/goharbor/harbor-helm/releases/tag/v1.19.5) for Harbor `2.15.5`.
+Chart `1.19.5-digestfix.2` is based on [upstream 1.19.5](https://github.com/goharbor/harbor-helm/releases/tag/v1.19.5) for Harbor `2.15.5`.
 The matching Git tag triggers publication to `oci://ghcr.io/lidofinance/helm-charts/harbor`.
 The default image repositories use `goharbor/*` for compatibility with the cluster registry policies.
 
