@@ -43,7 +43,11 @@ jobs:
           sudo apt update
           sudo apt install -y helm=${HELM_VERSION}
 
-          helm version
+          # Prefer the pinned Debian package over any Helm preinstalled on the runner.
+          mkdir -p "$RUNNER_TEMP/helm-bin"
+          ln -s /usr/bin/helm "$RUNNER_TEMP/helm-bin/helm"
+          echo "$RUNNER_TEMP/helm-bin" >> "$GITHUB_PATH"
+          /usr/bin/helm version
 
       - name: Validate and package the tagged chart
         run: |
